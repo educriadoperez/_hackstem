@@ -1,0 +1,9 @@
+﻿Variable,Acronym,Threshold,Rationale
+Mean wind speed,ws_100m,≤ 11 m/s,Safe blade handling and positioning
+Wind gusts,wg_100m,≤ 12 m/s,Prevent uncontrolled blade movement
+Lightning probability,lpi,< 25%,Avoid lightning exposure
+Precipitation,tp,< 0.5 mm/h,Visibility and working conditions
+Ice on blades,ia_bld1,"0, no icing",Safe handling and access
+Temperature at 2 m,t_2m,< 30°C,Technician heat exposure
+Temperature at 2 m,t_2m,> −5°C,Cold exposure and dexterity
+Relative humidity,r_100m,< 92%,Visibility and working conditions

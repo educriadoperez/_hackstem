@@ -1,0 +1,7 @@
+﻿Role,Task,Weather window,Main constraint
+Site Manager,Major Corrective,5 h,Overall safe maintenance window
+Site Manager,Crane Operation,4 h,Wind + gusts
+Site Manager,Site Access & Authorization,Working period,General personnel safety
+Site Technician,Blade Delamination Repair,3 h,Wind + moisture + temperature
+Site Technician,Blade Replacement,5 h,Most restrictive wind conditions
+Site Technician,Tower/Nacelle Inspection,2 h,Short safe-access window

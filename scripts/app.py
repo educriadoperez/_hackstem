@@ -39,6 +39,7 @@ date_ini = site_data["from"] # Ej: "2025-01-01"
 date_end = site_data["to"]   # Ej: "2025-01-10"
 min_date = pd.to_datetime(date_ini).date()
 max_date = pd.to_datetime(date_end).date()
+
 # 2. Selectores de ventana operativa (en 2 columnas para que quede compacto en móvil)
 col1, col2 = st.columns(2)
 
@@ -70,7 +71,7 @@ st.caption(f"⏱️ Target window: **{planned_start.strftime('%Y-%m-%d %H:%M')}*
 # 2. Evaluación
 if st.button("Evaluate Safety Window", type="primary", use_container_width=True):
     # Carga de datos (por ahora desde el JSON que acabas de guardar)
-    raw_data = get_weather_data(lat=lat , lon=lon , date_ini=date_ini, date_end=date_end , offline=offline_mode)
+    raw_data = get_weather_data(lat=lat , lon=lon , date_ini=planned_start, date_end=planned_end , offline=offline_mode)
     result_safety = evaluate_task_safety(weather_data=raw_data, task=task)
     decision = result_safety["decision"]
     safe_window = result_safety["safe_window"]

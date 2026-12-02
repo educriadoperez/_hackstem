@@ -2,7 +2,7 @@ import os
 from google import genai
 
 # Lee la clave de forma segura desde el entorno o Streamlit secrets
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY", "TU_CLAVE_AQUI"))
+client = genai.Client(api_key="AQ.Ab8RN6KfpkH4O3Uxmg5IM4O4N2jLu3Z9xX0mx8rfZhEQuUEzLg")
 
 def generate_briefing(role, task, result):
     prompt = (
@@ -16,7 +16,7 @@ def generate_briefing(role, task, result):
     )
     
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=prompt  # <-- Aquí le pasamos la variable dinámica con los datos reales
     )
     return response.text

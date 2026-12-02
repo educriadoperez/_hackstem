@@ -1,8 +1,9 @@
 import os
 from google import genai
 
+MODEL = "gemini-3.5-flash-lite"
 # Lee la clave de forma segura desde el entorno o Streamlit secrets
-client = genai.Client(api_key="AQ.Ab8RN6KfpkH4O3Uxmg5IM4O4N2jLu3Z9xX0mx8rfZhEQuUEzLg")
+client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY", "AQ.Ab8RN6KfpkH4O3Uxmg5IM4O4N2jLu3Z9xX0mx8rfZhEQuUEzLg"))
 
 def generate_briefing(role, task, result):
     prompt = (
@@ -16,12 +17,12 @@ def generate_briefing(role, task, result):
     )
     
     response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model=MODEL,
         contents=prompt  # <-- Aquí le pasamos la variable dinámica con los datos reales
     )
     return response.text
 
 def answer_what_if(role, task, question):
     prompt = f"Context: Wind farm {task} for a {role}. Question: {question}. Answer briefly."
-    response = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
+    response = client.models.generate_content(model=MODEL, contents=prompt)
     return response.text

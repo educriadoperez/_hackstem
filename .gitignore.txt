@@ -1,0 +1,19 @@
+# Claves privadas y variables de entorno
+.env
+.env.*
+!.env.example
+
+# Entornos virtuales de Python
+.venv/
+venv/
+env/
+
+# Archivos temporales y caché automática de Python
+_pycache_/
+*.py[cod]
+*$py.class
+
+# Archivos internos del editor y del sistema operativo
+.vscode/
+.DS_Store
+Thumbs.db

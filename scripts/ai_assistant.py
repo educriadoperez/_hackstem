@@ -140,3 +140,43 @@ def answer_what_if(
             f"Offline fallback: Available safe continuous windows for {task} at {location} "
             f"are: {windows_summary}."
         )
+
+def summarize_team_schedule(
+    location: str,
+    num_techs: int,
+    horizon_days: int,
+    schedule_result: dict,
+) -> str:
+    scheduled = schedule_result.get("scheduled", [])
+    unscheduled = schedule_result.get("unscheduled", [])
+
+    sched_lines = [
+        f"- {r['Date']} ({r['Time Window (UTC)']} UTC): {r['Technician']} -> {r['Job ID']}"
+        for r in scheduled[:15]
+    ]
+    unsched_lines = [
+        f"- {u['Job ID']}: {u['Reason']}"
+        for u in unscheduled[:10]
+    ]
+
+    prompt = (
+        f"You are an offshore/onshore wind farm Site Manager copilot at {location}. "
+        f"We planned a {horizon_days}-day roster for {num_techs} technicians.\n"
+        f"Scheduled tasks ({len(scheduled)}):\n" + ("\n".join(sched_lines) or "None") + "\n"
+        f"Unscheduled tasks ({len(unscheduled)}):\n" + ("\n".join(unsched_lines) or "None") + "\n"
+        "Write a crisp 3-sentence operational summary highlighting crew utilization, "
+        "key weather windows leveraged, and any deferred tasks due to safety thresholds."
+    )
+
+    try:
+        client = _get_client()
+        if client is None:
+            raise ValueError("Missing GEMINI_API_KEY")
+        response = client.models.generate_content(model=MODEL, contents=prompt)
+        return response.text
+    except Exception:
+        return (
+            f"Scheduled {len(scheduled)} of {len(scheduled) + len(unscheduled)} technician jobs "
+            f"across {horizon_days} days at {location} using {num_techs} technicians. "
+            f"{len(unscheduled)} tasks remained unscheduled due to weather limits or crew capacity."
+        )

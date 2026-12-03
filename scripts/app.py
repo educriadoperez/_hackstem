@@ -4,10 +4,9 @@ import streamlit.components.v1 as components
 import pandas as pd
 from datetime import date, time
 
-from risk_engine import evaluate_task_safety, load_configs
+from risk_engine import evaluate_task_safety, load_configs, generate_team_schedule
 from weather_service import get_weather_data
-from ai_assistant import generate_briefing, answer_what_if, parse_voice_command
-
+from ai_assistant import generate_briefing, answer_what_if, parse_voice_command, summarize_team_schedule
 
 def speak_aloud(text: str):
     """Lee en voz alta el resultado usando la síntesis de voz del navegador."""
@@ -359,6 +358,185 @@ if mode == "hands_free":
                 st.write(st.session_state["last_hf_followup_ans"])
 
     st.stop()
+
+# ==============================================================================
+# FLUJO EXCLUSIVO SITE MANAGER: PLANIFICADOR DE EQUIPO (5-7 DÍAS)
+# ==============================================================================
+if role == "Site Manager":
+    manager_view = st.radio(
+        "Manager Workspace View:",
+        ["📋 Single Task Safety Check", "👥 Crew & Multi-Day Roster Planner (5–7 Days)"],
+        horizontal=True
+    )
+    st.divider()
+
+    if manager_view == "👥 Crew & Multi-Day Roster Planner (5–7 Days)":
+        st.subheader("👥 Crew & Multi-Day Roster Planner")
+        st.caption("Assign technicians across a 5 to 7-day forecast window while strictly enforcing 10-minute weather safety thresholds.")
+
+        # 1. Selección de parque en el mapa offline
+        st.markdown("**1. Select Wind Farm Location**")
+        current_site = st.session_state.get("site_val", "Suderdeich")
+        clicked_site = render_offline_germany_map(current_site)
+        if clicked_site and clicked_site != current_site:
+            st.session_state["site_val"] = clicked_site
+            st.rerun()
+
+        site_names = list(KNOWN_SITES.keys())
+        default_site_idx = site_names.index(st.session_state.get("site_val", "Suderdeich"))
+        site_choice = st.selectbox("Selected Wind Farm", site_names, index=default_site_idx, key="mgr_site")
+
+        if site_choice != st.session_state.get("site_val"):
+            st.session_state["site_val"] = site_choice
+            st.rerun()
+
+        if site_choice == "Custom Coordinates":
+            c_lat, c_lon = st.columns(2)
+            with c_lat:
+                lat = st.number_input("Latitude (°N)", min_value=51.90, max_value=54.50, value=53.50, step=0.05, format="%.4f", key="mgr_lat")
+            with c_lon:
+                lon = st.number_input("Longitude (°E)", min_value=5.90, max_value=11.10, value=9.00, step=0.05, format="%.4f", key="mgr_lon")
+            location_label = f"Custom ({lat:.2f}°N, {lon:.2f}°E)"
+        else:
+            lat, lon = KNOWN_SITES[site_choice]
+            location_label = f"{site_choice} ({lat:.2f}°N, {lon:.2f}°E)"
+            st.caption(f"📍 Active Site: **{site_choice}** (`{lat:.4f}°N, {lon:.4f}°E`)")
+
+        # 2. Parámetros del equipo y horizonte (5 a 7 días)
+        st.markdown("**2. Team Size & Planning Horizon**")
+        col_p1, col_p2, col_p3 = st.columns(3)
+        with col_p1:
+            plan_start_date = st.date_input(
+                "Start Date",
+                value=date(2025, 1, 2),
+                min_value=date(2025, 1, 1),
+                max_value=date(2025, 12, 24),
+                key="mgr_start_date"
+            )
+        with col_p2:
+            plan_horizon = st.selectbox("Planning Horizon (days)", [5, 6, 7], index=0, key="mgr_horizon")
+        with col_p3:
+            num_techs = st.number_input("Number of Technicians", min_value=1, max_value=12, value=3, step=1, key="mgr_techs")
+
+        # 3. Carga de tareas técnicas a asignar durante esos días
+        st.markdown("**3. Technician Tasks to Schedule**")
+        tech_tasks = [t for t, cfg in tasks_config.items() if cfg["role"] == "Site Technician"]
+        task_counts = {}
+        cols_tasks = st.columns(len(tech_tasks))
+        default_counts = [1, 2, 3]
+
+        for idx, t_name in enumerate(tech_tasks):
+            win_h = int(tasks_config[t_name]["window_hours"])
+            with cols_tasks[idx]:
+                task_counts[t_name] = st.number_input(
+                    f"{t_name} ({win_h}h)",
+                    min_value=0,
+                    max_value=15,
+                    value=default_counts[idx] if idx < len(default_counts) else 1,
+                    step=1,
+                    key=f"cnt_{t_name}"
+                )
+
+        date_ini = plan_start_date.strftime("%Y-%m-%d")
+        date_end = (plan_start_date + pd.Timedelta(days=plan_horizon)).strftime("%Y-%m-%d")
+        st.caption(f"🗓️ Forecasting window: **{date_ini}** to **{date_end}** (Working shift: `08:00–17:00 UTC`)")
+
+        # 4. Botón de planificación
+        if st.button("🗓️ Generate Crew Schedule", type="primary", use_container_width=True):
+            if sum(task_counts.values()) == 0:
+                st.warning("Add at least 1 task to generate a schedule.")
+                st.stop()
+
+            with st.spinner("Evaluating multi-day weather thresholds & optimizing crew shifts..."):
+                try:
+                    raw_data = get_weather_data(
+                        lat=lat,
+                        lon=lon,
+                        date_ini=date_ini,
+                        date_end=date_end,
+                        offline=offline_mode
+                    )
+                except FileNotFoundError as e:
+                    st.warning(f"📡 {e}")
+                    st.stop()
+
+                sched_res = generate_team_schedule(
+                    weather_data=raw_data,
+                    num_techs=int(num_techs),
+                    start_date=plan_start_date,
+                    horizon_days=int(plan_horizon),
+                    task_counts=task_counts,
+                )
+                ai_summary = summarize_team_schedule(
+                    location=location_label,
+                    num_techs=int(num_techs),
+                    horizon_days=int(plan_horizon),
+                    schedule_result=sched_res,
+                )
+
+                st.session_state["mgr_schedule_res"] = sched_res
+                st.session_state["mgr_schedule_summary"] = ai_summary
+
+        # 5. Visualización del cuadrante generado
+        if "mgr_schedule_res" in st.session_state:
+            s_res = st.session_state["mgr_schedule_res"]
+            scheduled = s_res["scheduled"]
+            unscheduled = s_res["unscheduled"]
+            total_jobs = len(scheduled) + len(unscheduled)
+
+            st.divider()
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Scheduled Jobs", f"{len(scheduled)} / {total_jobs}")
+            m2.metric("Active Crew", f"{num_techs} Technicians")
+            m3.metric("Weather-Deferred", f"{len(unscheduled)} Jobs")
+
+            st.markdown("### 🤖 AI Roster Briefing")
+            st.info(st.session_state["mgr_schedule_summary"])
+
+            if scheduled:
+                df_sched = pd.DataFrame(scheduled)
+
+                # Gráfico de barras horizontales (Timeline por técnico y día)
+                st.markdown("### 📊 Crew Shift Timeline (UTC)")
+                fig_gantt = go.Figure()
+                task_colors = {
+                    "Blade Replacement": "#EF4444",
+                    "Blade Delamination Repair": "#F59E0B",
+                    "Tower/Nacelle Inspection": "#10B981",
+                }
+                for t_name in df_sched["Task"].unique():
+                    sub = df_sched[df_sched["Task"] == t_name]
+                    durations_ms = (sub["End_UTC"] - sub["Start_UTC"]).dt.total_seconds() * 1000
+                    fig_gantt.add_trace(go.Bar(
+                        name=t_name,
+                        y=sub["Technician"] + " (" + sub["Day"] + ")",
+                        x=durations_ms,
+                        base=sub["Start_UTC"],
+                        orientation="h",
+                        marker_color=task_colors.get(t_name, "#38BDF8"),
+                        text=sub["Job ID"] + " [" + sub["Time Window (UTC)"] + "]",
+                        textposition="inside",
+                        hovertemplate="<b>%{y}</b><br>%{text}<extra></extra>",
+                    ))
+
+                fig_gantt.update_xaxes(type="date", tickformat="%b %d\n%H:%M")
+                fig_gantt.update_layout(
+                    barmode="overlay",
+                    height=max(260, len(df_sched) * 34),
+                    margin=dict(l=10, r=10, t=20, b=20),
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+                )
+                st.plotly_chart(fig_gantt, use_container_width=True)
+
+                st.markdown("### 📋 Detailed Daily Assignment Table")
+                display_cols = ["Day", "Date", "Time Window (UTC)", "Technician", "Job ID", "Duration (h)"]
+                st.dataframe(df_sched[display_cols], use_container_width=True, hide_index=True)
+
+            if unscheduled:
+                st.markdown("### ⚠️ Unscheduled / Deferred Tasks")
+                st.dataframe(pd.DataFrame(unscheduled), use_container_width=True, hide_index=True)
+
+        st.stop()
 
 # 2. Carga rápida de casos oficiales filtrados por rol (EXCLUSIVO DE TESTER MODE)
 if mode == "tester":

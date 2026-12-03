@@ -255,7 +255,151 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
         "all_windows": [],
         "work_df": work_df
     }
+def generate_team_schedule(
+    weather_data,
+    num_techs: int,
+    start_date,
+    horizon_days: int,
+    task_counts: dict[str, int],
+) -> dict:
+    """
+    Organiza a N técnicos a lo largo de 5-7 días para completar una lista de tareas
+    técnicas respetando estrictamente los umbrales climáticos (08:00-17:00 UTC)
+    y evitando solapamientos por técnico.
+    """
+    tasks_config, _ = load_configs()
+    df = weather_data if isinstance(weather_data, pd.DataFrame) else parse_weather_json(weather_data)
 
+    if df.empty or not isinstance(df.index, pd.DatetimeIndex):
+        return {
+            "scheduled": [],
+            "unscheduled": [],
+            "summary": "No valid weather timeseries available for the selected dates.",
+        }
+
+    # Filtrar estrictamente horario operativo 08:00 - 17:00 UTC
+    work_df = df[(df.index.hour >= 8) & (df.index.hour < 17)].copy()
+    start_ts = pd.to_datetime(start_date, utc=True).normalize()
+    end_ts = start_ts + pd.Timedelta(days=horizon_days)
+    work_df = work_df[(work_df.index >= start_ts) & (work_df.index < end_ts)]
+
+    if work_df.empty:
+        return {
+            "scheduled": [],
+            "unscheduled": [],
+            "summary": "No weather records found inside working hours (08:00-17:00 UTC).",
+        }
+
+    # Precalcular todas las ventanas continuas seguras para cada tipo de tarea
+    candidate_windows_by_task = {}
+    task_diagnostics = {}
+
+    for t_name, count in task_counts.items():
+        if count <= 0 or t_name not in tasks_config:
+            continue
+        t_cfg = tasks_config[t_name]
+        req_hours = float(t_cfg["window_hours"])
+        req_steps = int(round(req_hours * 6))
+
+        is_safe = pd.Series(True, index=work_df.index)
+        breach_notes = []
+        for rule in t_cfg["rules"]:
+            col = rule["acronym"]
+            if col in work_df.columns:
+                cond = OPS[rule["op"]](work_df[col], rule["value"])
+                is_safe = is_safe & cond
+                if (~cond).any():
+                    worst = (
+                        work_df.loc[~cond, col].min()
+                        if rule["op"] in (">", ">=")
+                        else work_df.loc[~cond, col].max()
+                    )
+                    breach_notes.append(f"{col}={worst:.1f} (limit {rule['raw_threshold']})")
+
+        task_diagnostics[t_name] = ", ".join(breach_notes[:3]) if breach_notes else "All thresholds met"
+
+        windows = []
+        for _, day_df in work_df.groupby(work_df.index.date):
+            safe_arr = is_safe.loc[day_df.index].to_numpy()
+            times = day_df.index
+            for i in range(len(safe_arr) - req_steps + 1):
+                if np.all(safe_arr[i : i + req_steps]):
+                    w_start = times[i]
+                    w_end = times[i + req_steps - 1] + pd.Timedelta(minutes=10)
+                    windows.append((w_start, w_end))
+        candidate_windows_by_task[t_name] = windows
+
+    # Expandir lista de órdenes de trabajo y ordenar: primero las tareas más largas/restrictivas
+    jobs = []
+    for t_name, count in task_counts.items():
+        if count > 0 and t_name in tasks_config:
+            for idx in range(1, count + 1):
+                jobs.append({
+                    "job_id": f"{t_name} #{idx}",
+                    "task": t_name,
+                    "duration_h": float(tasks_config[t_name]["window_hours"]),
+                })
+
+    jobs.sort(key=lambda j: (-j["duration_h"], j["task"], j["job_id"]))
+
+    # Registro de intervalos ocupados por técnico: { "Tech 1": [(start, end), ...], ... }
+    tech_names = [f"Tech {i}" for i in range(1, num_techs + 1)]
+    tech_busy = {t: [] for t in tech_names}
+
+    scheduled = []
+    unscheduled = []
+
+    for job in jobs:
+        t_name = job["task"]
+        assigned = False
+
+        for w_start, w_end in candidate_windows_by_task.get(t_name, []):
+            # Buscar un técnico disponible en toda la franja [w_start, w_end)
+            for tech in tech_names:
+                has_overlap = any(
+                    not (w_end <= busy_start or w_start >= busy_end)
+                    for busy_start, busy_end in tech_busy[tech]
+                )
+                if not has_overlap:
+                    tech_busy[tech].append((w_start, w_end))
+                    day_num = (w_start.normalize() - start_ts).days + 1
+                    scheduled.append({
+                        "Day": f"Day {day_num}",
+                        "Date": w_start.strftime("%Y-%m-%d"),
+                        "Start_UTC": w_start,
+                        "End_UTC": w_end,
+                        "Time Window (UTC)": f"{w_start.strftime('%H:%M')} – {w_end.strftime('%H:%M')}",
+                        "Technician": tech,
+                        "Task": t_name,
+                        "Job ID": job["job_id"],
+                        "Duration (h)": job["duration_h"],
+                    })
+                    assigned = True
+                    break
+            if assigned:
+                break
+
+        if not assigned:
+            has_any_weather_window = len(candidate_windows_by_task.get(t_name, [])) > 0
+            reason = (
+                "Safe weather windows exist, but all technicians are occupied during those slots."
+                if has_any_weather_window
+                else f"No safe continuous {job['duration_h']:.0f}h weather window ({task_diagnostics.get(t_name, 'threshold breach')})."
+            )
+            unscheduled.append({
+                "Job ID": job["job_id"],
+                "Task": t_name,
+                "Duration (h)": job["duration_h"],
+                "Reason": reason,
+            })
+
+    scheduled.sort(key=lambda r: (r["Start_UTC"], r["Technician"]))
+
+    return {
+        "scheduled": scheduled,
+        "unscheduled": unscheduled,
+        "tech_names": tech_names,
+    }
 # Bloque de prueba rápida ejecutando: python risk_engine.py
 if __name__ == "__main__":
     from weather_service import get_weather_data

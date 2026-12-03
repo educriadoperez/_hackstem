@@ -19,58 +19,136 @@ KNOWN_SITES = {
     "Custom Coordinates": (53.5, 9.0),
 }
 
-# Construimos lista de presets oficiales para los jueces (6 tareas x 2 intentos)
-PRESETS = {"Custom / Free Input": None}
-for idx, (t_name, s_data) in enumerate(scenarios.items(), start=1):
-    for att in ["Attempt 1", "Attempt 2"]:
-        label = f"#{idx} {t_name} — {s_data['location']} ({att}: {s_data[att]['date_ini']})"
-        PRESETS[label] = {
-            "role": tasks_config[t_name]["role"],
-            "task": t_name,
-            "site": s_data["location"],
-            "lat": s_data["lat"],
-            "lon": s_data["lon"],
-            "date": pd.to_datetime(s_data[att]["date_ini"]).date(),
-            "horizon": tasks_config[t_name]["horizon_days"],
-            "duration": float(tasks_config[t_name]["window_hours"]),
-        }
 
-st.title("WindyOps AI")
-st.caption("Role-aware operational weather safety assistant")
+def _enter_workspace(selected_role: str, new_mode: str):
+    """Guarda rol y modo seleccionados y limpia estados previos."""
+    for key in [
+        "last_result", "last_briefing", "last_context", "active_preset",
+        "task_val", "site_val", "lat_val", "lon_val", "date_val"
+    ]:
+        st.session_state.pop(key, None)
+    st.session_state["selected_role"] = selected_role
+    st.session_state["app_mode"] = new_mode
 
-# 1. Modo de conectividad (Online / Offline caché local)
+
+# ==============================================================================
+# PANTALLA 0: SELECTOR INICIAL DE ROL Y MODO (USER vs TESTER)
+# ==============================================================================
+if "app_mode" not in st.session_state or "selected_role" not in st.session_state:
+    st.title("🌬️ WindyOps AI")
+    st.caption("Role-aware operational weather safety assistant")
+    st.divider()
+
+    # 1. Selección de Rol
+    st.subheader("1. Select Your Role")
+    chosen_role = st.radio(
+        "Operational Profile:",
+        ["Site Technician", "Site Manager"],
+        captions=[
+            "Field execution & height safety — 24-hour lookahead horizon",
+            "Maintenance scheduling & resource optimization — 5-day lookahead horizon"
+        ]
+    )
+
+    st.divider()
+
+    # 2. Selección de Workspace Mode
+    st.subheader("2. Select Workspace Mode")
+    col_u, col_t = st.columns(2)
+
+    with col_u:
+        st.markdown("#### 👷 Field Operations (User)")
+        st.caption("Clean operational interface without benchmark presets.")
+        if st.button("Enter User Mode", type="primary", use_container_width=True):
+            _enter_workspace(chosen_role, "user")
+            st.rerun()
+
+    with col_t:
+        st.markdown("#### 🧪 QA & Judges (Tester)")
+        st.caption("Includes quick-load selectors for the official hackathon scenarios.")
+        if st.button("Enter Tester Mode", use_container_width=True):
+            _enter_workspace(chosen_role, "tester")
+            st.rerun()
+
+    st.stop()
+
+
+# ==============================================================================
+# PANTALLA PRINCIPAL (ROL Y MODO YA FIJADOS DESDE EL INICIO)
+# ==============================================================================
+role = st.session_state["selected_role"]
+mode = st.session_state["app_mode"]
+
+col_head1, col_head2 = st.columns([3, 1])
+with col_head1:
+    role_icon = "🔧" if role == "Site Technician" else "📋"
+    mode_badge = "🧪 Tester Mode" if mode == "tester" else "👷 User Mode"
+    st.title("🌬️ WindyOps AI")
+    st.caption(f"{role_icon} **{role}**  |  **{mode_badge}**")
+with col_head2:
+    st.write("")
+    if st.button("← Change Role / Mode", use_container_width=True):
+        st.session_state.pop("app_mode", None)
+        st.session_state.pop("selected_role", None)
+        st.rerun()
+
+# 1. Modo de conectividad
 col_top1, col_top2 = st.columns(2)
 with col_top1:
     offline_mode = st.toggle("📡 Offline Mode (cached data)", value=False)
 with col_top2:
     sms_fallback = st.toggle("📲 Low-signal SMS Alert", value=True)
 
-# 2. Carga rápida opcional de los casos oficiales del hackathon
-selected_preset = st.selectbox("⚡ Quick-Load Official Benchmark Case (Optional)", list(PRESETS.keys()))
+# 2. Carga rápida de casos oficiales filtrados por rol (EXCLUSIVO DE TESTER MODE)
+if mode == "tester":
+    presets = {"Custom / Free Input": None}
+    for idx, (t_name, s_data) in enumerate(scenarios.items(), start=1):
+        if tasks_config[t_name]["role"] != role:
+            continue
+        for att in ["Attempt 1", "Attempt 2"]:
+            label = f"#{idx} {t_name} — {s_data['location']} ({att}: {s_data[att]['date_ini']})"
+            presets[label] = {
+                "task": t_name,
+                "site": s_data["location"],
+                "lat": s_data["lat"],
+                "lon": s_data["lon"],
+                "date": pd.to_datetime(s_data[att]["date_ini"]).date(),
+            }
 
-if selected_preset != st.session_state.get("active_preset"):
-    st.session_state["active_preset"] = selected_preset
-    preset_data = PRESETS[selected_preset]
-    if preset_data:
-        st.session_state["role_val"] = preset_data["role"]
-        st.session_state["task_val"] = preset_data["task"]
-        st.session_state["site_val"] = preset_data["site"]
-        st.session_state["lat_val"] = preset_data["lat"]
-        st.session_state["lon_val"] = preset_data["lon"]
-        st.session_state["date_val"] = preset_data["date"]
-        st.session_state["horizon_val"] = preset_data["horizon"]
-        st.session_state["duration_val"] = preset_data["duration"]
+    selected_preset = st.selectbox("⚡ Quick-Load Official Benchmark Case", list(presets.keys()))
 
-# 3. Selección libre de Rol y Tarea
-roles_list = ["Site Technician", "Site Manager"]
-default_role_idx = roles_list.index(st.session_state.get("role_val", "Site Technician"))
-role = st.selectbox("Select Role", roles_list, index=default_role_idx)
+    if selected_preset != st.session_state.get("active_preset"):
+        st.session_state["active_preset"] = selected_preset
+        preset_data = presets[selected_preset]
+        if preset_data:
+            st.session_state["task_val"] = preset_data["task"]
+            st.session_state["site_val"] = preset_data["site"]
+            st.session_state["lat_val"] = preset_data["lat"]
+            st.session_state["lon_val"] = preset_data["lon"]
+            st.session_state["date_val"] = preset_data["date"]
 
+# 3. Selección de Tarea (filtrada automáticamente según el rol elegido al inicio)
 available_tasks = [t for t, cfg in tasks_config.items() if cfg["role"] == role]
 saved_task = st.session_state.get("task_val")
 default_task_idx = available_tasks.index(saved_task) if saved_task in available_tasks else 0
 task = st.selectbox("Select Operational Task", available_tasks, index=default_task_idx)
 task_info = tasks_config[task]
+
+# Parámetros fijos según rol y tarea
+duration_hours = float(task_info["window_hours"])
+horizon_days = 5 if role == "Site Manager" else 1
+horizon_label = "5 days" if role == "Site Manager" else "24 hours"
+window_label = (
+    "Full working period (9h)"
+    if task == "Site Access & Authorization"
+    else f"{int(duration_hours)} consecutive hours"
+)
+
+col_m1, col_m2 = st.columns(2)
+with col_m1:
+    st.metric("Required Weather Window", window_label)
+with col_m2:
+    st.metric("Lookahead Horizon", horizon_label)
 
 # 4. Ubicación (fija para parques conocidos; editable solo en "Custom Coordinates")
 site_names = list(KNOWN_SITES.keys())
@@ -89,7 +167,8 @@ else:
     lat, lon = KNOWN_SITES[site_choice]
     location_label = f"{site_choice} ({lat:.2f}°N, {lon:.2f}°E)"
     st.caption(f"📍 Fixed site coordinates: **{lat:.4f}°N, {lon:.4f}°E**")
-# 5. Fecha, hora, duración y horizonte de búsqueda totalmente configurables
+
+# 5. Fecha y hora de inicio previstas
 col1, col2 = st.columns(2)
 with col1:
     planned_date = st.date_input(
@@ -105,27 +184,6 @@ with col2:
         step=600  # Pasos de 10 minutos
     )
 
-col_dur, col_hor = st.columns(2)
-with col_dur:
-    default_dur = float(st.session_state.get("duration_val", task_info["window_hours"]))
-    duration_hours = st.slider(
-        "Task Duration (hours)",
-        min_value=1.0,
-        max_value=9.0,
-        value=default_dur,
-        step=0.5
-    )
-with col_hor:
-    default_hor = int(st.session_state.get("horizon_val", task_info["horizon_days"]))
-    horizon_days = st.slider(
-        "Lookahead Horizon (days)",
-        min_value=1,
-        max_value=7,
-        value=default_hor,
-        step=1
-    )
-
-# Calculamos ventana objetivo y rango a descargar de la API
 planned_start = pd.Timestamp.combine(planned_date, planned_time)
 planned_end = planned_start + pd.Timedelta(hours=duration_hours)
 
@@ -134,7 +192,7 @@ date_end = (planned_date + pd.Timedelta(days=horizon_days)).strftime("%Y-%m-%d")
 
 st.caption(
     f"⏱️ Target slot: **{planned_start.strftime('%Y-%m-%d %H:%M')} → {planned_end.strftime('%H:%M')} UTC** "
-    f"| Forecast window: **{date_ini}** to **{date_end}** (08:00–17:00 UTC)"
+    f"| Forecast range: **{date_ini}** to **{date_end}** (08:00–17:00 UTC)"
 )
 
 # 6. Evaluación
@@ -148,14 +206,14 @@ if st.button("Evaluate Safety Window", type="primary", use_container_width=True)
                 date_end=date_end,
                 offline=offline_mode
             )
-        except FileNotFoundError as e: # En caso de que se pruebe un escenario sin cachear en modo offline
-            st.warning(f" {e}")
+        except FileNotFoundError as e:
+            st.warning(f"📡 {e}")
             st.stop()
+
         result_safety = evaluate_task_safety(
             weather_data=raw_data,
             task_name=task,
-            planned_start=planned_start,
-            custom_hours=duration_hours
+            planned_start=planned_start
         )
         briefing = generate_briefing(role, task, location_label, result_safety)
 
@@ -193,7 +251,7 @@ st.divider()
 st.markdown("### 💬 Operational What-If Assistant")
 question = st.text_input(
     "Ask a scenario question:",
-    placeholder="What if we postpone the task to tomorrow morning or need 1 hour less?"
+    placeholder="What if we postpone the task to tomorrow morning?"
 )
 
 if question:

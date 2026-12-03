@@ -8,7 +8,7 @@ from ai_assistant import generate_briefing, answer_what_if
 
 st.set_page_config(page_title="WindyOps AI", page_icon="🌬️", layout="centered")
 
-# Cargamos reglas y escenarios oficiales desde tus CSV
+# Cargamos reglas y escenarios oficiales desde los CSV
 tasks_config, scenarios = load_configs()
 
 KNOWN_SITES = {
@@ -35,7 +35,7 @@ for idx, (t_name, s_data) in enumerate(scenarios.items(), start=1):
             "duration": float(tasks_config[t_name]["window_hours"]),
         }
 
-st.title("🌬️ WindyOps AI")
+st.title("WindyOps AI")
 st.caption("Role-aware operational weather safety assistant")
 
 # 1. Modo de conectividad (Online / Offline caché local)
@@ -140,13 +140,17 @@ st.caption(
 # 6. Evaluación
 if st.button("Evaluate Safety Window", type="primary", use_container_width=True):
     with st.spinner("Fetching forecast & evaluating 8 safety thresholds..."):
-        raw_data = get_weather_data(
-            lat=lat,
-            lon=lon,
-            date_ini=date_ini,
-            date_end=date_end,
-            offline=offline_mode
-        )
+        try:
+            raw_data = get_weather_data(
+                lat=lat,
+                lon=lon,
+                date_ini=date_ini,
+                date_end=date_end,
+                offline=offline_mode
+            )
+        except FileNotFoundError as e: # En caso de que se pruebe un escenario sin cachear en modo offline
+            st.warning(f" {e}")
+            st.stop()
         result_safety = evaluate_task_safety(
             weather_data=raw_data,
             task_name=task,

@@ -242,17 +242,47 @@ if __name__ == "__main__":
     from weather_service import get_weather_data
 
     tasks_cfg, scens = load_configs()
+
+    print("=" * 75)
+    print("1. AUDITORÍA DE REGLAS Y UMBRALES PARSEADOS DESDE LOS CSV")
+    print("=" * 75)
+    all_acronyms = set()
+
+    for task_name, cfg in tasks_cfg.items():
+        print(
+            f"\n▶ {task_name} | Rol: {cfg['role']} | "
+            f"Ventana: {cfg['window_hours']}h | Horizonte: {cfg['horizon_days']}d"
+        )
+        for r in cfg["rules"]:
+            all_acronyms.add(r["acronym"])
+            print(
+                f"   - {r['acronym']:<8} {r['op']:<2} {r['value']:>6.1f}  "
+                f"(CSV: '{r['raw_threshold']}' -> {r['variable']})"
+            )
+
+    print("\n" + "=" * 75)
+    print("2. AUDITORÍA DE ESCENARIOS Y COORDENADAS")
+    print("=" * 75)
+    for task_name, s in scens.items():
+        print(
+            f"- {task_name:<28} | {s['location']:<11} ({s['lat']}°N, {s['lon']}°E) | "
+            f"A1: {s['Attempt 1']['date_ini']}..{s['Attempt 1']['date_end']} | "
+            f"A2: {s['Attempt 2']['date_ini']}..{s['Attempt 2']['date_end']}"
+        )
+
+    print("\n" + "=" * 75)
+    print("3. VERIFICACIÓN CRUZADA DE ACRÓNIMOS CONTRA LA API")
+    print("=" * 75)
     test_task = "Blade Replacement"
     s = scens[test_task]
-
-    raw = get_weather_data(s["lat"], s["lon"], s["Attempt 1"]["date_ini"], s["Attempt 1"]["date_end"], offline=False)
+    raw = get_weather_data(
+        s["lat"], s["lon"], s["Attempt 1"]["date_ini"], s["Attempt 1"]["date_end"], offline=False
+    )
     df_test = parse_weather_json(raw)
-    
-    print("Columnas recibidas de la API:", list(df_test.columns))
-    print("Total de registros (cada 10 min):", len(df_test))
-    print(df_test.head(2))
+
+    missing_cols = all_acronyms - set(df_test.columns)
+    print("Acrónimos exigidos por los CSV:", sorted(all_acronyms))
+    print("Acrónimos ausentes en la API:  ", missing_cols if missing_cols else "Ninguno (100% coincidencia)")
 
     res = evaluate_task_safety(df_test, test_task, planned_start=f"{s['Attempt 1']['date_ini']} 08:00:00")
-    print("\nDecisión:", res["decision"])
-    print("Ventana segura:", res["safe_window"])
-    print("Motivo:", res["reason"])
+    print(f"\nPrueba ({test_task}): {res['decision']} | {res['safe_window']} | {res['reason']}")

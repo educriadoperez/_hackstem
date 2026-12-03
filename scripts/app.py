@@ -30,7 +30,96 @@ def _enter_workspace(selected_role: str, new_mode: str):
     st.session_state["selected_role"] = selected_role
     st.session_state["app_mode"] = new_mode
 
+import plotly.graph_objects as go
 
+def render_offline_germany_map(current_site: str) -> str | None:
+    """
+    Dibuja un mapa vectorial 100% offline del norte de Alemania con tierra verde,
+    agua azul y marcadores limpios sin emoji de chincheta.
+    """
+    sites_only = {k: v for k, v in KNOWN_SITES.items() if k != "Custom Coordinates"}
+    names = list(sites_only.keys())
+    lats = [sites_only[n][0] for n in names]
+    lons = [sites_only[n][1] for n in names]
+
+    # Resaltar el parque actualmente seleccionado
+    colors = ["#E63946" if n == current_site else "#FFB703" for n in names]
+    sizes = [18 if n == current_site else 13 for n in names]
+    symbols = ["star" if n == current_site else "circle" for n in names]
+
+    fig = go.Figure()
+
+    # 1. Recuadro oficial de la región de previsión [54.50, 51.9, 5.9, 11.10]
+    fig.add_trace(go.Scattergeo(
+        lat=[51.9, 54.5, 54.5, 51.9, 51.9],
+        lon=[5.9, 5.9, 11.1, 11.1, 5.9],
+        mode="lines",
+        line=dict(width=1.5, color="rgba(230, 57, 70, 0.75)", dash="dot"),
+        hoverinfo="skip",
+        showlegend=False
+    ))
+
+    # 2. Marcadores clicables de los parques eólicos (sin chincheta en el texto)
+    fig.add_trace(go.Scattergeo(
+        lat=lats,
+        lon=lons,
+        text=[f"<b>{n}</b>" for n in names],
+        customdata=names,
+        mode="markers+text",
+        textposition="top center",
+        textfont=dict(size=9, color="#0B0F19", family="Arial Black, sans-serif"),
+        marker=dict(
+            size=sizes,
+            color=colors,
+            symbol=symbols,
+            line=dict(width=2, color="#0B0F19")
+        ),
+        hovertemplate="<b>%{customdata}</b><br>Lat: %{lat:.2f}°N, Lon: %{lon:.2f}°E<br><i>Click to select</i><extra></extra>",
+        showlegend=False
+    ))
+
+    fig.update_geos(
+        scope="europe",
+        resolution=50,
+        lataxis_range=[51.5, 55.1],
+        lonaxis_range=[5.5, 11.8],
+        showcountries=True,
+        countrycolor="#2D6A4F",
+        showcoastlines=True,
+        coastlinecolor="#1B4332",
+        showland=True,
+        landcolor="#74C69D",      # Tierra en verde
+        showocean=True,
+        oceancolor="#4EA8DE",     # Océano y mar en azul
+        showlakes=True,
+        lakecolor="#4EA8DE",      # Lagos en azul
+        bgcolor="#4EA8DE"
+    )
+
+    fig.update_layout(
+        margin=dict(l=0, r=0, t=5, b=5),
+        height=310,
+        paper_bgcolor="#0E1117",
+        clickmode="event+select"
+    )
+
+    event = st.plotly_chart(
+        fig,
+        use_container_width=True,
+        on_select="rerun",
+        selection_mode="points",
+        key="germany_offline_map",
+        config={"displayModeBar": False}
+    )
+
+    if event and event.selection and event.selection.points:
+        pt = event.selection.points[0]
+        if pt.get("curve_number") == 1:
+            pt_idx = pt.get("point_index")
+            if pt_idx is not None and 0 <= pt_idx < len(names):
+                return names[pt_idx]
+
+    return None
 # ==============================================================================
 # PANTALLA 0: SELECTOR INICIAL DE ROL Y MODO (USER vs TESTER)
 # ==============================================================================
@@ -150,11 +239,23 @@ with col_m1:
 with col_m2:
     st.metric("Lookahead Horizon", horizon_label)
 
-# 4. Ubicación (fija para parques conocidos; editable solo en "Custom Coordinates")
+# 4. Ubicación mediante mapa offline clicable (sincronizado con selector / Custom)
+st.markdown("**Select Wind Farm Location** *(click a pin on the map)*")
+
+current_site = st.session_state.get("site_val", "Suderdeich")
+clicked_site = render_offline_germany_map(current_site)
+
+if clicked_site and clicked_site != current_site:
+    st.session_state["site_val"] = clicked_site
+    st.rerun()
+
 site_names = list(KNOWN_SITES.keys())
-saved_site = st.session_state.get("site_val", "Suderdeich")
-default_site_idx = site_names.index(saved_site) if saved_site in site_names else 0
-site_choice = st.selectbox("Wind Farm / Location", site_names, index=default_site_idx)
+default_site_idx = site_names.index(st.session_state.get("site_val", "Suderdeich"))
+site_choice = st.selectbox("Selected Location (or switch to Custom Coordinates)", site_names, index=default_site_idx)
+
+if site_choice != st.session_state.get("site_val"):
+    st.session_state["site_val"] = site_choice
+    st.rerun()
 
 if site_choice == "Custom Coordinates":
     col_lat, col_lon = st.columns(2)
@@ -166,7 +267,7 @@ if site_choice == "Custom Coordinates":
 else:
     lat, lon = KNOWN_SITES[site_choice]
     location_label = f"{site_choice} ({lat:.2f}°N, {lon:.2f}°E)"
-    st.caption(f"📍 Fixed site coordinates: **{lat:.4f}°N, {lon:.4f}°E**")
+    st.caption(f"📍 Active Site: **{site_choice}** — Fixed coordinates: **{lat:.4f}°N, {lon:.4f}°E**")
 
 # 5. Fecha y hora de inicio previstas
 col1, col2 = st.columns(2)

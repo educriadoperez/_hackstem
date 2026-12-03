@@ -63,6 +63,7 @@ pennylane==0.44.0
 pennylane_lightning==0.44.0
 pillow==12.1.0
 platformdirs==4.5.1
+plotly==7.2.0
 prompt_toolkit==3.0.52
 protobuf==7.36.2
 psutil==7.2.2

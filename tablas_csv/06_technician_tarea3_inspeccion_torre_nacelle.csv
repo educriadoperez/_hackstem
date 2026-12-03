@@ -1,0 +1,9 @@
+﻿Variable,Acronym,Threshold,Rationale
+Mean wind speed,ws_100m,≤ 15 m/s,Safe turbine access
+Wind gusts,wg_100m,≤ 20 m/s,Working-at-height safety
+Lightning probability,lpi,< 75%,Avoid lightning exposure
+Precipitation,tp,< 2 mm/h,Access and slip risk
+Ice on blades,ia_bld1,"0, no icing",Ice-fall risk
+Temperature at 2 m,t_2m,< 32°C,Heat-stress prevention
+Temperature at 2 m,t_2m,> −10°C,Cold exposure
+Relative humidity,r_100m,< 95%,Condensation and visibility risk

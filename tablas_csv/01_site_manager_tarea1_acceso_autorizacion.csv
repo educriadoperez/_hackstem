@@ -1,0 +1,9 @@
+﻿Variable,Acronym,Threshold,Rationale
+Mean wind speed,ws_100m,≤ 15 m/s,General outdoor work safety
+Wind gusts,wg_100m,≤ 20 m/s,Personnel exposure
+Lightning probability,lpi,< 75%,Outdoor personnel safety
+Precipitation,tp,< 2 mm/h,"Access, slip and visibility risk"
+Ice on blades,ia_bld1,"0, no icing",Ice-fall and site-access risk
+Temperature at 2 m,t_2m,< 32°C,Heat-stress prevention
+Temperature at 2 m,t_2m,> −10°C,Cold exposure
+Relative humidity,r_100m,< 99%,Fog and reduced visibility

@@ -127,9 +127,10 @@ def evaluate_task_safety(weather_data, task, role=None, planned_start=None, dura
                     "reason": f"{hazard_msg}. Next continuous {duration_hours:.1f}h window found"
                 }
 
-    # 3. Si no existe ninguna ventana continua de 5h en todo el horizonte de 24h
+    # 3. Si no existe ninguna ventana continua de 5h en todo el horizonte
+    horizon_text = "24h" if horizon_days == 1 else f"{horizon_days}d"
     return {
         "decision": "NO-GO",
-        "safe_window": f"None in {horizon_label if 'horizon_label' in locals() else '24h'} horizon",
+        "safe_window": f"None in {horizon_text} horizon",
         "reason": f"{hazard_msg}. No continuous {duration_hours:.1f}h safe window available"
     }

@@ -1,10 +1,29 @@
+import json
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 from datetime import date, time
 
 from risk_engine import evaluate_task_safety, load_configs
 from weather_service import get_weather_data
-from ai_assistant import generate_briefing, answer_what_if
+from ai_assistant import generate_briefing, answer_what_if, parse_voice_command
+
+
+def speak_aloud(text: str):
+    """Lee en voz alta el resultado usando la síntesis de voz del navegador."""
+    safe_text = json.dumps(text)
+    components.html(
+        f"""
+        <script>
+            window.speechSynthesis.cancel();
+            const msg = new SpeechSynthesisUtterance({safe_text});
+            msg.lang = 'en-US';
+            msg.rate = 1.03;
+            window.speechSynthesis.speak(msg);
+        </script>
+        """,
+        height=0,
+    )
 
 st.set_page_config(page_title="WindyOps AI", page_icon="🌬️", layout="centered")
 
@@ -54,20 +73,27 @@ if "app_mode" not in st.session_state or "selected_role" not in st.session_state
 
     # 2. Selección de Workspace Mode
     st.subheader("2. Select Workspace Mode")
-    col_u, col_t = st.columns(2)
+    col_u, col_t, col_hf = st.columns(3)
 
     with col_u:
-        st.markdown("#### 👷 Field Operations (User)")
-        st.caption("Clean operational interface without benchmark presets.")
+        st.markdown("#### 👷 User Mode")
+        st.caption("Standard manual selection for field & planning.")
         if st.button("Enter User Mode", type="primary", use_container_width=True):
             _enter_workspace(chosen_role, "user")
             st.rerun()
 
     with col_t:
-        st.markdown("#### 🧪 QA & Judges (Tester)")
-        st.caption("Includes quick-load selectors for the official hackathon scenarios.")
+        st.markdown("#### 🧪 Tester Mode")
+        st.caption("Quick-load official hackathon benchmark cases.")
         if st.button("Enter Tester Mode", use_container_width=True):
             _enter_workspace(chosen_role, "tester")
+            st.rerun()
+
+    with col_hf:
+        st.markdown("#### 🎙️ Hands-Free")
+        st.caption("One-sentence voice command with spoken safety readout.")
+        if st.button("Enter Hands-Free Mode", use_container_width=True):
+            _enter_workspace(chosen_role, "hands_free")
             st.rerun()
 
     st.stop()
@@ -98,6 +124,152 @@ with col_top1:
     offline_mode = st.toggle("📡 Offline Mode (cached data)", value=False)
 with col_top2:
     sms_fallback = st.toggle("📲 Low-signal SMS Alert", value=True)
+
+# ==============================================================================
+# FLUJO EXCLUSIVO: HANDS-FREE VOICE MODE
+# ==============================================================================
+if mode == "hands_free":
+    st.info(
+        "🎙️ **Hands-Free Voice Mode Active**\n\n"
+        "Speak freely in English or Spanish stating the **task, wind farm (or coordinates), date, and time**.\n"
+        "*Example:* *\"Site Technician working on Blade Delamination Repair in Suderdeich the 13th of January at 09:00\"*"
+    )
+
+    voice_clip = st.audio_input("Tap to speak your operational check")
+
+    if voice_clip is not None:
+        audio_bytes = voice_clip.getvalue()
+        clip_hash = hash(audio_bytes)
+
+        if st.session_state.get("last_voice_hash") != clip_hash:
+            with st.spinner("Understanding voice command & checking safety thresholds..."):
+                try:
+                    valid_tasks = list(tasks_config.keys())
+                    valid_sites = list(KNOWN_SITES.keys())
+                    parsed = parse_voice_command(audio_bytes, valid_tasks, valid_sites)
+
+                    parsed_task = parsed.get("task")
+                    parsed_site = parsed.get("location")
+                    parsed_date = parsed.get("date")
+
+                    # SALVAGUARDA: si no se entiende o falta tarea, parque o fecha, pedir repetición por voz
+                    if (
+                        not parsed.get("is_clear")
+                        or parsed_task not in tasks_config
+                        or parsed_site not in KNOWN_SITES
+                        or not parsed_date
+                    ):
+                        retry_msg = parsed.get("retry_prompt") or (
+                            "I could not clearly understand the task, wind farm, or date. "
+                            "Please tap the microphone and repeat your command."
+                        )
+                        st.session_state["last_voice_hash"] = clip_hash
+                        st.session_state.pop("hf_parsed", None)
+                        st.session_state.pop("last_result", None)
+                        st.warning(f"🎙️ **Please repeat:** {retry_msg}")
+                        speak_aloud(retry_msg)
+                        st.stop()
+
+                    # 1. Rol oficial deducido automáticamente desde los CSV
+                    parsed_role = tasks_config[parsed_task]["role"]
+
+                    # 2. Ubicación (parque conocido o coordenadas dictadas por voz)
+                    if parsed_site == "Custom Coordinates":
+                        if parsed.get("custom_lat") is None or parsed.get("custom_lon") is None:
+                            retry_msg = "I heard custom coordinates, but missed the numbers. Please repeat the latitude and longitude."
+                            st.session_state["last_voice_hash"] = clip_hash
+                            st.session_state.pop("hf_parsed", None)
+                            st.session_state.pop("last_result", None)
+                            st.warning(f"🎙️ **Please repeat:** {retry_msg}")
+                            speak_aloud(retry_msg)
+                            st.stop()
+                        lat = min(max(float(parsed["custom_lat"]), 51.90), 54.50)
+                        lon = min(max(float(parsed["custom_lon"]), 5.90), 11.10)
+                        location_label = f"Custom ({lat:.2f}°N, {lon:.2f}°E)"
+                    else:
+                        lat, lon = KNOWN_SITES[parsed_site]
+                        location_label = f"{parsed_site} ({lat:.2f}°N, {lon:.2f}°E)"
+
+                    # 3. Fecha (forzada en 2025) y hora exacta
+                    parsed_time = parsed.get("time") or "08:00"
+                    ts = pd.to_datetime(f"{parsed_date} {parsed_time}")
+                    if ts.year != 2025:
+                        ts = ts.replace(year=2025)
+                    planned_start = ts
+
+                    horizon_days = 5 if parsed_role == "Site Manager" else 1
+                    date_ini = planned_start.strftime("%Y-%m-%d")
+                    date_end = (planned_start + pd.Timedelta(days=horizon_days)).strftime("%Y-%m-%d")
+
+                    raw_data = get_weather_data(
+                        lat=lat, lon=lon, date_ini=date_ini, date_end=date_end, offline=offline_mode
+                    )
+                    res_safety = evaluate_task_safety(
+                        weather_data=raw_data, task_name=parsed_task, planned_start=planned_start
+                    )
+                    briefing = generate_briefing(parsed_role, parsed_task, location_label, res_safety)
+
+                    st.session_state["last_voice_hash"] = clip_hash
+                    st.session_state["hf_parsed"] = {
+                        "role": parsed_role,
+                        "task": parsed_task,
+                        "site": location_label,
+                        "site_short": parsed_site,
+                        "start": planned_start.strftime("%Y-%m-%d %H:%M UTC"),
+                    }
+                    st.session_state["last_result"] = res_safety
+                    st.session_state["last_briefing"] = briefing
+                    st.session_state["last_context"] = (parsed_role, parsed_task, location_label)
+
+                    speak_aloud(f"Decision: {res_safety['decision']}. {briefing}")
+
+                except Exception as e:
+                    err_msg = "Sorry, I had trouble understanding that audio. Please tap the microphone and repeat your command."
+                    st.session_state["last_voice_hash"] = clip_hash
+                    st.session_state.pop("hf_parsed", None)
+                    st.session_state.pop("last_result", None)
+                    st.warning(f"🎙️ **Please repeat:** {err_msg}")
+                    speak_aloud(err_msg)
+
+    # Resultado visual + lectura en voz alta + repregunta What-If por voz
+    if "hf_parsed" in st.session_state and "last_result" in st.session_state:
+        p = st.session_state["hf_parsed"]
+        res = st.session_state["last_result"]
+
+        st.caption(f"✅ **Understood:** `{p['role']}` · **{p['task']}** @ **{p['site']}** · `{p['start']}`")
+
+        if res["decision"] == "GO":
+            st.success(f"✅ **GO** — Safe window confirmed: **{res['safe_window']}**")
+        elif res["decision"] == "DELAY":
+            st.warning(f"⚠️ **DELAY** — Unsafe at planned time. Next safe window: **{res['safe_window']}**")
+        else:
+            st.error("🛑 **NO-GO** — No safe continuous window found.")
+
+        st.info(st.session_state["last_briefing"])
+
+        if sms_fallback:
+            st.caption(f"📲 *SMS Payload Ready:* `[{res['decision']}] {p['task'][:18]} @ {p['site_short']}: {res['safe_window']}`")
+
+        if st.button("🔊 Repeat Voice Readout"):
+            speak_aloud(f"Decision: {res['decision']}. {st.session_state['last_briefing']}")
+
+        st.divider()
+        st.markdown("#### 💬 Voice Follow-Up (What-If)")
+        followup_clip = st.audio_input("Ask a follow-up question by voice (e.g., 'What if we move it to tomorrow?')")
+        if followup_clip is not None:
+            f_bytes = followup_clip.getvalue()
+            f_hash = hash(f_bytes)
+            if st.session_state.get("last_hf_followup_hash") != f_hash:
+                with st.spinner("Analyzing alternative windows..."):
+                    ctx_role, ctx_task, ctx_loc = st.session_state["last_context"]
+                    ans = answer_what_if(ctx_role, ctx_task, ctx_loc, res, audio_bytes=f_bytes)
+                    st.session_state["last_hf_followup_hash"] = f_hash
+                    st.session_state["last_hf_followup_ans"] = ans
+                    speak_aloud(ans)
+            if "last_hf_followup_ans" in st.session_state:
+                st.write(st.session_state["last_hf_followup_ans"])
+
+    st.stop()
 
 # 2. Carga rápida de casos oficiales filtrados por rol (EXCLUSIVO DE TESTER MODE)
 if mode == "tester":

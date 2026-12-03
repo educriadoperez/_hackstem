@@ -24,6 +24,15 @@ OPS = {
     "==": operator.eq,
 }
 
+KEY_DIFFERENTIATORS = {
+    "Site Access & Authorization": "Critical baseline check covering the entire working period for general personnel safety.",
+    "Major Corrective": "Requires a long 5-hour continuous window combining multi-hazard limits for heavy maintenance.",
+    "Crane Operation": "Highly sensitive to sustained wind and gusts at hub height during lifting operations.",
+    "Blade Replacement": "The most wind-sensitive task in the challenge; weather windows acceptable for other activities must be rejected here.",
+    "Blade Delamination Repair": "The shortest and least weather-restrictive technician task, allowing shorter operational windows when other jobs cannot run.",
+    "Tower/Nacelle Inspection": "Short 2-hour safe-access window focused on personnel exposure and rapid exit safety.",
+}
+
 def _parse_threshold(acronym: str, thresh_str: str):
     s = str(thresh_str).strip().replace("−", "-")
     if acronym == "ia_bld1":
@@ -128,6 +137,7 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
     """
     tasks_config, _ = load_configs()
     task_cfg = tasks_config[task_name]
+    diff_text = KEY_DIFFERENTIATORS.get(task_name, task_cfg["main_constraint"])  # <-- AÑADIR ESTA LÍNEA
 
     df = weather_data if isinstance(weather_data, pd.DataFrame) else parse_weather_json(weather_data)
 
@@ -184,6 +194,7 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
     planned_slice = work_df[(work_df.index >= planned_start) & (work_df.index < target_end)]
 
     breaches = []
+    breach_rationales = []
     if not planned_slice.empty:
         for rule in task_cfg["rules"]:
             col = rule["acronym"]
@@ -197,8 +208,10 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
                     else planned_slice.loc[bad_mask, col].max()
                 )
                 breaches.append(f"{rule['variable']} ({col}) reached {worst_val:.1f} [limit {rule['raw_threshold']}]")
+                breach_rationales.append(f"{rule['variable']}: {rule['rationale']}")
 
     breaches = list(dict.fromkeys(breaches))
+    breach_rationales = list(dict.fromkeys(breach_rationales))
     reason_text = "; ".join(breaches) if breaches else "All 8 safety thresholds met continuously."
 
     # 1. GO: la ventana prevista cumple todo de forma continua
@@ -212,6 +225,8 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
             "decision": "GO",
             "safe_window": f"{planned_start.strftime('%Y-%m-%d %H:%M')} – {end_show.strftime('%H:%M')} UTC",
             "reason": reason_text,
+            "key_differentiator": diff_text,
+            "rationales": breach_rationales,
             "all_windows": valid_windows,
             "work_df": work_df
         }
@@ -224,6 +239,8 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
             "decision": "DELAY",
             "safe_window": f"{best[0].strftime('%Y-%m-%d %H:%M')} – {best[1].strftime('%H:%M')} UTC",
             "reason": reason_text,
+            "key_differentiator": diff_text,
+            "rationales": breach_rationales,
             "all_windows": valid_windows,
             "work_df": work_df
         }
@@ -233,6 +250,8 @@ def evaluate_task_safety(weather_data, task_name: str, planned_start=None, custo
         "decision": "NO-GO",
         "safe_window": "None available in forecast horizon",
         "reason": reason_text,
+        "key_differentiator": diff_text,
+        "rationales": breach_rationales,
         "all_windows": [],
         "work_df": work_df
     }

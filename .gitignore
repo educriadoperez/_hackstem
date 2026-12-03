@@ -17,3 +17,6 @@ _pycache_/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Ignorar la API key de Gemini para no subirla al repo
+.streamlit/secrets.toml

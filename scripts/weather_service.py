@@ -3,25 +3,25 @@ import pandas as pd
 import json
 from pathlib import Path
 
-# API endpoint oficial
 url_api = "https://fnsbxsrvsdsdojwe01-g3d8a4ajdmg4dtaw.westeurope-01.azurewebsites.net/api/timeseries/simulation/json"
 
-# Definir ubicación y periodo de tiempo
-date_ini = '2025-01-01'
-date_end = '2025-01-10'
-
 def get_weather_data(lat, lon, date_ini, date_end, offline=False):
-    cache_path = Path(__file__).parent / "sample_weather.json"   # Aqui poner el nombre del archivo de datos que nos den. No podemos descartar que nos lo den en CSV
+    # Guarda un caché específico por ubicación y fechas (y usa sample_weather.json como respaldo)
+    cache_dir = Path(__file__).parent.parent
+    cache_path = cache_dir / f"cache_{lat}_{lon}_{date_ini}_{date_end}.json"
+    fallback_path = cache_dir / "sample_weather.json"
 
-    # IN OFFLINE MODE, IT JUST RETURNS THE LAST DATA OBTAINED
-    if offline and cache_path.exists():
-        with open(cache_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+    if offline:
+        if cache_path.exists():
+            with open(cache_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        elif fallback_path.exists():
+            with open(fallback_path, "r", encoding="utf-8") as f:
+                return json.load(f)
 
-    # IN ONLINE MODE, IT FETCHES THE LAST DATA FROM THE API AND RETURNS IT
-    # Convertir a timestamp en milisegundos
-    from_timestamp = int(pd.Timestamp(date_ini).timestamp() * 1000)
-    to_timestamp = int(pd.Timestamp(date_end).timestamp() * 1000)
+    # Convertir a timestamp en milisegundos (UTC) cubriendo todo el día final
+    from_timestamp = int(pd.Timestamp(date_ini, tz="UTC").timestamp() * 1000)
+    to_timestamp = int((pd.Timestamp(date_end, tz="UTC") + pd.Timedelta(days=1)).timestamp() * 1000)
 
     params = {
         "from": from_timestamp,
@@ -30,15 +30,17 @@ def get_weather_data(lat, lon, date_ini, date_end, offline=False):
         "variables": []
     }
 
-    response = requests.post(url_api, json=params, timeout=15)
-    if response.ok:
+    response = requests.post(url_api, json=params, timeout=20)
+    if not response.ok:
+        print("API Error:", response.status_code, response.text)
         response.raise_for_status()
-        weather_data = response.json()
-    else:
-        print(response.text)
 
-    # Guarda una copia local
+    weather_data = response.json()
+
+    # Guarda copia local tanto específica como general
     with open(cache_path, "w", encoding="utf-8") as f:
+        json.dump(weather_data, f, indent=2)
+    with open(fallback_path, "w", encoding="utf-8") as f:
         json.dump(weather_data, f, indent=2)
 
     return weather_data

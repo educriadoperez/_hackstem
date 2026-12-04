@@ -8,7 +8,8 @@ WindyOps AI is a role-aware operational weather-safety assistant for wind-farm t
 - **Safety decisions**: `GO`, `DELAY`, or `NO-GO` based on continuous safe working windows.
 - **Operational tasks**:
   - Site Manager: site access, major corrective maintenance, and crane operation
-  - Site Technician: blade replacement, blade delamination repair, and tower/nacelle inspection
+  - Site Technician: blade replacement, blade delamination repair, and tower/nacelle inspection.
+      - The technician role also incorporates the Crew & Multi-Day Roster Planner feature to schedule a desired amount of tasks ordered for a specified team of           technicians in a risk-free, optimal way.
 - **Three workspace modes**:
   - **User**: manually select a task, location, date, and time.
   - **Tester**: quickly load official benchmark scenarios.
